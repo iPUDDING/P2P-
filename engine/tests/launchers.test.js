@@ -15,10 +15,22 @@ const engineDir = fileURLToPath(new URL('..', import.meta.url));
 const windows = process.platform === 'win32';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Con PORTABLE_DIR se prueba la carpeta armada por scripts/portable.mjs, sin Node en el PATH.
+const portable = process.env.PORTABLE_DIR;
+
+function spawnApp(command, env) {
+  if (!windows) return spawn(process.execPath, ['cli.js', command], { cwd: engineDir, env });
+  if (!portable) {
+    const bat = command === 'seed' ? 'torrent-compartir-windows.bat' : 'torrent-ver-windows.bat';
+    return spawn('cmd.exe', ['/d', '/c', bat], { cwd: path.join(engineDir, '..'), env });
+  }
+  const clean = Object.fromEntries(Object.entries(env).filter(([key]) => key.toLowerCase() !== 'path'));
+  clean.Path = `${process.env.SystemRoot}\\System32`;
+  return spawn('cmd.exe', ['/d', '/c', command === 'seed' ? 'Compartir.bat' : 'Ver.bat'], { cwd: portable, env: clean });
+}
+
 function launch(command, env) {
-  const child = windows
-    ? spawn('cmd.exe', ['/d', '/c', command === 'seed' ? 'torrent-compartir-windows.bat' : 'torrent-ver-windows.bat'], { cwd: path.join(engineDir, '..'), env })
-    : spawn(process.execPath, ['cli.js', command], { cwd: engineDir, env });
+  const child = spawnApp(command, env);
   let output = '';
   child.stdout.on('data', (d) => (output += d));
   child.stderr.on('data', (d) => (output += d));

@@ -35,3 +35,36 @@ jobs:
       - run: npm ci
       - run: npm test
         timeout-minutes: 10
+
+  # Carpeta para Windows que no necesita instalar Node: se arma, se prueba sin Node en el PATH y se publica.
+  portatil:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Bajar el node.exe oficial y comprobarlo
+        run: |
+          $v = 'v24.24.0'
+          New-Item -ItemType Directory ..\dist | Out-Null
+          Invoke-WebRequest "https://nodejs.org/dist/$v/win-x64/node.exe" -OutFile ..\dist\node.exe
+          Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$v/LICENSE" -OutFile ..\dist\LICENSE-node.txt
+          $sums = (Invoke-WebRequest "https://nodejs.org/dist/$v/SHASUMS256.txt").Content
+          $hash = (Get-FileHash ..\dist\node.exe).Hash.ToLower()
+          if ($sums -notmatch "$hash\s+win-x64/node.exe") { throw "node.exe no coincide con el oficial" }
+          Write-Host "node.exe oficial $v $hash"
+      - run: node scripts/portable.mjs ..\dist\node.exe ..\dist\LICENSE-node.txt ..\dist
+      - name: Compartir y ver usando solo lo que trae la carpeta
+        shell: bash
+        run: PORTABLE_DIR="$(cygpath -w ../dist/P2P-Share-Windows)" node --test --test-force-exit tests/launchers.test.js
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@v7
+        with:
+          name: P2P-Share-Windows
+          path: |
+            dist/P2P-Share-Windows/**
