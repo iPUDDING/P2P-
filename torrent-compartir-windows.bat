@@ -7,7 +7,7 @@ if errorlevel 1 goto sin_node
 node -e "process.exit(process.versions.node.split('.')[0] >= 22 ? 0 : 1)"
 if errorlevel 1 goto sin_node
 cd engine
-if exist "node_modules\webtorrent\package.json" goto listo
+if exist "node_modules\.package-lock.json" goto listo
 echo Instalando el motor por primera vez. Puede tardar unos minutos...
 call npm ci --omit=dev --no-audit --no-fund
 if errorlevel 1 goto sin_red

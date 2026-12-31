@@ -24,6 +24,25 @@ if (command !== 'serve' && !target) {
   if (process.platform !== 'win32' && !target.startsWith('magnet:')) target = target.replace(/\\(.)/g, '$1');
 }
 
+const fail = (message) => {
+  console.error(`\n${message}`);
+  process.exit(1);
+};
+// Sin esto, un Enter en blanco compartía la carpeta actual.
+if (command !== 'serve' && !target) fail('No escribiste nada. Volvé a abrir y probá de nuevo.');
+if (command === 'seed') {
+  const source = path.resolve(target);
+  if (!fs.existsSync(source)) fail(`No encuentro ese archivo o carpeta:\n${source}`);
+  if (source === os.homedir() || source === path.dirname(source) || `${dir}${path.sep}`.startsWith(`${source}${path.sep}`)) {
+    fail('Por seguridad no se comparte un disco, tu carpeta de usuario ni la carpeta del motor enteros. Elegí el archivo.');
+  }
+} else if (command === 'play' && !/^(magnet:|[0-9a-f]{40}$)/i.test(target)) {
+  const info = fs.statSync(target, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.size > 6 * 1024 * 1024) {
+    fail('Eso no es un magnet ni un archivo .torrent. Para compartir un video usá el lanzador de compartir.');
+  }
+}
+
 const engine = new Engine({
   dir,
   share: env.P2P_SHARE !== '0',
