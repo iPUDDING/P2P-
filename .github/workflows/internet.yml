@@ -7,14 +7,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, node: '24' }
+          - { os: windows-latest, node: 'lts/*' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
+      - name: npm 12 (el que bloquea los pasos de instalación)
+        run: npm install -g npm@12 && node --version && npm --version
       - name: Instalar reproductores (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -36,5 +40,6 @@ jobs:
             # El .bat hace la primera instalación, como en la PC de una persona.
             printf '\n' | cmd //c '..\torrent-ver-windows.bat' || true
             test -f node_modules/.package-lock.json
+            test -f node_modules/node-datachannel/build/Release/node_datachannel.node
           fi
           node scripts/internet.mjs
