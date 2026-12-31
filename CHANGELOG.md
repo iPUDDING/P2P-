@@ -5,6 +5,8 @@
 - Motor BitTorrent local (`engine/` 0.1.0): magnet y `.torrent`, video por HTTP con rangos y API
   para otras aplicaciones. La transferencia directa no cambia. Lanzadores para Windows para ver y
   compartir.
+- Motor: valida los torrents, funciona con npm 12, no comparte carpetas por error y reparte mejor
+  entre varios receptores.
 
 ## 3.0.0
 
