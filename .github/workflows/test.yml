@@ -59,6 +59,7 @@ jobs:
           if ($sums -notmatch "$hash\s+win-x64/node.exe") { throw "node.exe no coincide con el oficial" }
           Write-Host "node.exe oficial $v $hash"
       - run: node scripts/portable.mjs ..\dist\node.exe ..\dist\LICENSE-node.txt ..\dist
+      - run: node scripts/fingerprint.mjs ..\dist\P2P-Share-Windows --detalle
       - name: Compartir y ver usando solo lo que trae la carpeta
         shell: bash
         run: PORTABLE_DIR="$(cygpath -w ../dist/P2P-Share-Windows)" node --test --test-force-exit tests/launchers.test.js
