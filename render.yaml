@@ -1,0 +1,15 @@
+# Para tener P2P Share siempre disponible en Render (https://render.com → New → Blueprint).
+# Por el servidor solo pasan la página y el aviso para encontrarse, nunca los archivos.
+services:
+  - type: web
+    name: p2p-share
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: TRUST_PROXY
+        value: "1"
+      - key: NODE_VERSION
+        value: "22"

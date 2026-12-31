@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="Pasá archivos directo de un dispositivo a otro, cifrados de punta a punta.">
+  <title>P2P Share</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="vendor/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./">
+      <img src="icon.svg" alt="" width="28" height="28">
+      P2P Share
+    </a>
+    <button type="button" class="button quiet" id="leave" hidden>Salir de la sala</button>
+  </header>
+
+  <main>
+    <!-- Las dos puntas y el cable entre ellas: muestra el estado real de la conexión -->
+    <div class="link" id="link" data-state="idle">
+      <div class="end end-me">
+        <span class="node" aria-hidden="true"></span>
+        <span class="end-label">Vos</span>
+      </div>
+      <div class="cable" aria-hidden="true">
+        <span class="wire"></span>
+        <span class="flow flow-out"></span>
+        <span class="flow flow-in"></span>
+        <span class="badge" id="badge"></span>
+      </div>
+      <div class="end end-them">
+        <span class="node" aria-hidden="true"></span>
+        <span class="end-label">La otra persona</span>
+      </div>
+    </div>
+    <p class="status" id="status" role="status"></p>
+    <p class="hint" id="hint" hidden></p>
+
+    <section id="panel-start" hidden>
+      <h1>Pasá archivos directo de un dispositivo a otro</h1>
+      <p class="lead">Sin cuentas y sin subirlos a ningún lado. Van cifrados de punta a punta: solo se pueden abrir en los dos dispositivos.</p>
+      <button type="button" class="button primary big" id="create">Crear sala</button>
+      <form class="join" id="join-form">
+        <label for="join-code">¿Te pasaron un código o un enlace?</label>
+        <div class="row">
+          <input id="join-code" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="tigre-faro-nube-42">
+          <button type="submit" class="button">Entrar</button>
+        </div>
+        <p class="field-error" id="join-error" role="alert" hidden>Eso no parece un código de sala. Copialo entero, o pegá el enlace.</p>
+      </form>
+    </section>
+
+    <section class="invite" id="panel-invite" hidden>
+      <h2 id="invite-title">Invitá a la otra persona</h2>
+      <div class="invite-body">
+        <div class="qr" id="qr" hidden></div>
+        <div class="invite-actions">
+          <p id="invite-help"></p>
+          <div class="row">
+            <button type="button" class="button primary" id="copy-link">Copiar enlace</button>
+            <button type="button" class="button" id="share-link" hidden>Compartir</button>
+          </div>
+          <p class="code-line">
+            Código para dictar:
+            <strong id="room-code"></strong>
+            <button type="button" class="button quiet small" id="copy-code">Copiar código</button>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="verify" id="panel-verify" hidden aria-labelledby="verify-title">
+      <h2 id="verify-title" tabindex="-1">Compará este número</h2>
+      <p class="sas" id="sas"></p>
+      <p>Preguntale a la otra persona qué número ve, por teléfono o en persona. Si es el mismo, nadie está en el medio.</p>
+      <p class="warning" id="mismatch" hidden>El enlace que usó no es el de esta sala. Revisá el número con mucho cuidado.</p>
+      <div class="row center" id="sas-buttons">
+        <button type="button" class="button primary big" id="sas-yes">Es el mismo</button>
+        <button type="button" class="button danger big" id="sas-no">Es distinto</button>
+      </div>
+      <p class="muted" id="sas-waiting" hidden>Listo de tu lado. Falta que la otra persona confirme.</p>
+    </section>
+
+    <section class="composer" id="panel-composer" hidden>
+      <div class="drop" id="drop">
+        <p class="drop-title" id="drop-title">Soltá archivos o carpetas acá</p>
+        <div class="row center">
+          <button type="button" class="button primary" id="pick-files">Elegir archivos</button>
+          <button type="button" class="button" id="pick-folder">Elegir carpeta</button>
+        </div>
+        <input type="file" id="file-input" multiple hidden>
+        <input type="file" id="folder-input" webkitdirectory hidden>
+      </div>
+      <form class="row message-form" id="message-form">
+        <label for="message" class="sr-only">Texto para enviar</label>
+        <input id="message" maxlength="2000" autocomplete="off" placeholder="Texto o enlace">
+        <button type="submit" class="button">Enviar</button>
+      </form>
+    </section>
+
+    <section class="list" id="received-section" hidden aria-labelledby="received-title">
+      <div class="list-head">
+        <h2 id="received-title">Recibido</h2>
+        <button type="button" class="button small" id="download-all" hidden>Descargar todo en un ZIP</button>
+      </div>
+      <ul id="received"></ul>
+    </section>
+
+    <section class="list" id="sent-section" hidden aria-labelledby="sent-title">
+      <div class="list-head">
+        <h2 id="sent-title">Enviado</h2>
+      </div>
+      <ul id="sent"></ul>
+    </section>
+
+    <section class="list" id="messages-section" hidden aria-labelledby="messages-title">
+      <div class="list-head">
+        <h2 id="messages-title">Textos</h2>
+      </div>
+      <ul id="messages" aria-live="polite"></ul>
+    </section>
+
+    <section class="problem" id="panel-problem" hidden aria-labelledby="problem-title">
+      <h2 id="problem-title" tabindex="-1"></h2>
+      <p id="problem-text"></p>
+      <a class="button primary" id="problem-action" href="./">Volver al inicio</a>
+    </section>
+  </main>
+
+  <noscript><p class="status">P2P Share necesita JavaScript.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
