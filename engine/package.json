@@ -5,9 +5,29 @@
   "type": "module",
   "private": true,
   "license": "MIT",
-  "engines": { "node": ">=22" },
-  "bin": { "p2p-engine": "cli.js" },
-  "scripts": { "start": "node cli.js serve", "test": "node --test --test-force-exit tests/*.test.js" },
-  "dependencies": { "webtorrent": "3.0.21" },
-  "devDependencies": { "bencode": "^4.0.1", "bittorrent-dht": "^11.0.12", "bittorrent-tracker": "11.2.3" }
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "p2p-engine": "cli.js"
+  },
+  "scripts": {
+    "start": "node cli.js serve",
+    "test": "node --test --test-force-exit tests/*.test.js"
+  },
+  "dependencies": {
+    "webtorrent": "3.0.21"
+  },
+  "devDependencies": {
+    "bencode": "^4.0.1",
+    "bittorrent-dht": "^11.0.12",
+    "bittorrent-tracker": "11.2.3"
+  },
+  "allowScripts": {
+    "node-datachannel@0.32.3": true,
+    "utp-native": false,
+    "bufferutil": false,
+    "utf-8-validate": false,
+    "ip-set": false
+  }
 }

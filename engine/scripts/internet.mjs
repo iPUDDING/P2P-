@@ -39,7 +39,7 @@ async function view(source, name) {
     }
     await sleep(200);
   }
-  return { url, kill, seconds: (Date.now() - start) / 1000, output: () => output, dir: path.join(data, name) };
+  return { url, kill, alive: () => child.exitCode === null, seconds: (Date.now() - start) / 1000, output: () => output, dir: path.join(data, name) };
 }
 
 async function get(url, range) {
@@ -49,15 +49,18 @@ async function get(url, range) {
   return { status: res.status, body, seconds: (Date.now() - start) / 1000, headers: res.headers };
 }
 
-function player(label, exe, args, expected) {
+// Sin spawnSync: bloquearía este proceso y las conexiones abiertas quedarían viejas.
+async function player(label, exe, args, expected) {
   if (!exe) return;
-  const result = spawnSync(exe, args, { encoding: 'utf8', timeout: 3 * 60000, maxBuffer: 64 * 1024 * 1024 });
-  const log = `${result.stdout}${result.stderr}${args.logfile ?? ''}`;
+  const child = spawn(exe, args, { timeout: 3 * 60000 });
+  let log = '';
+  child.stdout.on('data', (d) => (log += d));
+  child.stderr.on('data', (d) => (log += d));
+  const code = await new Promise((resolve) => child.on('close', (c, signal) => resolve(c ?? signal)));
   const file = args.find((a) => a.startsWith('--logfile='))?.slice(10);
-  const all = file && fs.existsSync(file) ? log + fs.readFileSync(file, 'utf8') : log;
-  const ok = expected.test(all);
-  report(ok, `${label} (salida ${result.status ?? result.signal})`);
-  console.log(all.split('\n').filter((l) => /first picture|AV:|VO:|AO:|error/i.test(l)).slice(0, 8).join('\n') || all.slice(-800));
+  if (file && fs.existsSync(file)) log += fs.readFileSync(file, 'utf8');
+  report(expected.test(log), `${label} (salida ${code})`);
+  console.log(log.split('\n').filter((l) => /first picture|AV:|VO:|AO:|error/i.test(l)).slice(0, 8).join('\n') || log.slice(-800));
 }
 
 for (const [source, name] of [[magnet, 'completo'], [onlyPeers, 'solo-peers']]) {
@@ -72,9 +75,9 @@ for (const [source, name] of [[magnet, 'completo'], [onlyPeers, 'solo-peers']]) 
     if (name === 'completo') {
       const vlc = (at) => ['-I', 'dummy', '--vout=dummy', '--aout=dummy', '--play-and-exit', `--start-time=${at}`, '--run-time=8', '-vv',
         ...(windows ? ['--file-logging', `--logfile=${path.join(data, `vlc${at}.log`)}`] : []), app.url];
-      player('VLC reproduce desde el comienzo', process.env.VLC, vlc(0), /Received first picture/);
-      player('VLC salta al minuto 8', process.env.VLC, vlc(480), /Received first picture/);
-      player('mpv reproduce desde el minuto 5', process.env.MPV, ['--vo=null', '--ao=null', '--start=300', '--length=8', app.url], /AV: 00:05:0[5-9]/);
+      await player('VLC reproduce desde el comienzo', process.env.VLC, vlc(0), /Received first picture/);
+      await player('VLC salta al minuto 8', process.env.VLC, vlc(480), /Received first picture/);
+      await player('mpv reproduce desde el minuto 5', process.env.MPV, ['--vo=null', '--ao=null', '--start=300', '--length=8', app.url], /AV: 00:05:0[5-9]/);
       const all = await get(app.url);
       const id = app.url.split('/').at(-2);
       const { default: parseTorrent } = await import('parse-torrent');
@@ -91,9 +94,11 @@ for (const [source, name] of [[magnet, 'completo'], [onlyPeers, 'solo-peers']]) 
       report(all.body.length === file.length && checked > 0 && good === checked,
         `película entera (${(file.length / 1e6).toFixed(0)} MB) en ${all.seconds.toFixed(0)} s más; ${good}/${checked} piezas idénticas al original`);
     }
+    report(app.alive(), `[${name}] el motor sigue abierto`);
     console.log(app.output().split('\r').at(-1).trim());
   } catch (error) {
-    report(false, `[${name}] ${error.message}`);
+    report(false, `[${name}] ${error.message}${error.cause ? ` (${error.cause.code ?? error.cause.message})` : ''}`);
+    if (app) console.log(app.output().slice(-800));
   } finally {
     app?.kill();
   }
