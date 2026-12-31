@@ -134,6 +134,11 @@ Cómo está armado:
 - `public/js/ui.js`: lo que se ve en pantalla.
 - `tests/`: pruebas automáticas.
 
+## Motor BitTorrent (nuevo, en prueba)
+
+Para compartir y ver video entre muchas personas con enlaces magnet hay un motor aparte, en
+[`engine/`](engine/README.md). No cambia nada de lo anterior.
+
 ## Licencia
 
 [MIT](LICENSE). Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md).

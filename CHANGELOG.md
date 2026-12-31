@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+- Motor BitTorrent local (`engine/` 0.1.0): magnet y `.torrent`, video por HTTP con rangos y API
+  para otras aplicaciones. La transferencia directa no cambia.
+
 ## 3.0.0
 
 Reescritura completa. **No es compatible con la 2.x:** las dos personas tienen que usar la 3.
