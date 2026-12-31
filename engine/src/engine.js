@@ -28,13 +28,19 @@ export class EngineError extends Error {
     this.code = code;
   }
 }
-// WebTorrent (3.0.21) vuelve a revisar las piezas ya bajadas cada vez que elige "la más
-// rara", y la descarga se va frenando a medida que avanza. Se las sacamos de la búsqueda.
-function skipOwnedPieces(torrent) {
-  const map = torrent._rarityMap;
-  if (!map) return;
-  const find = map.getRarestPiece.bind(map);
-  map.getRarestPiece = (filter) => find((i) => !torrent.bitfield.get(i) && filter(i));
+// El grueso de un archivo se baja por tramos en un orden al azar propio de cada receptor: así
+// varios receptores consiguen partes distintas y se las pasan entre ellos. (La opción "rarest"
+// de WebTorrent 3.0.21 resultó muy lenta con varios receptores.)
+const SEGMENTS = 64;
+function scatter({ from, to }) {
+  const size = Math.ceil((to - from + 1) / SEGMENTS);
+  const segments = [];
+  for (let i = from; i <= to; i += size) segments.push({ from: i, to: Math.min(to, i + size - 1), priority: 0 });
+  for (let i = segments.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [segments[i], segments[j]] = [segments[j], segments[i]];
+  }
+  return segments;
 }
 
 const bad = (message) => new EngineError(400, 'bad_request', message);
@@ -132,7 +138,7 @@ export class Engine extends EventEmitter {
     const session = {
       id, source: Buffer.isBuffer(source) ? null : source, trackers, paused, name: parsed.name ?? id,
       selected: new Set(selected), torrent: null, applied: [], readers: new Set(), position: new Map(), hint: null,
-      bitrate: new Map(), buffer: 'initializing', error: null, torrentFile: Buffer.isBuffer(source) ? source : null,
+      bitrate: new Map(), order: new Map(), buffer: 'initializing', error: null, torrentFile: Buffer.isBuffer(source) ? source : null,
     };
     // Se guarda antes y sin await: así nadie ve la sesión a medio crear.
     if (session.torrentFile) fs.writeFileSync(this.#torrentPath(id), session.torrentFile);
@@ -175,7 +181,6 @@ export class Engine extends EventEmitter {
     });
     torrent.on('warning', (error) => this.emit('warning', error));
     torrent.on('ready', () => {
-      skipOwnedPieces(torrent);
       session.name = torrent.name;
       session.torrentFile = Buffer.from(torrent.torrentFile);
       fsp.writeFile(this.#torrentPath(session.id), session.torrentFile).catch((e) => this.emit('warning', e));
@@ -342,10 +347,16 @@ export class Engine extends EventEmitter {
     const next = [];
     for (const [index, positions] of wanted) {
       const file = torrent.files[index];
-      next.push(...plan({
+      for (const s of plan({
         fileOffset: file.offset, fileLength: file.length, pieceLength: torrent.pieceLength, positions,
         bitrate: session.bitrate.get(index), speed: torrent.downloadSpeed,
-      }));
+      })) {
+        if (s.priority) next.push(s);
+        else {
+          if (!session.order.has(index)) session.order.set(index, scatter(s));
+          next.push(...session.order.get(index));
+        }
+      }
     }
     const key = (s) => `${s.from}-${s.to}-${s.priority}`;
     if (next.map(key).join() !== session.applied.map(key).join()) {
@@ -353,9 +364,7 @@ export class Engine extends EventEmitter {
       for (const s of next) torrent._select(s.from, s.to, s.priority, null, true);
       session.applied = next;
     }
-    // Mirando: en orden (llega antes lo que se necesita). Solo descargando: las piezas más
-    // raras primero, que es mejor para los demás que comparten.
-    torrent.strategy = session.readers.size || session.hint ? 'sequential' : 'rarest';
+    torrent.strategy = 'sequential'; // dentro de cada tramo; el orden de los tramos lo decidimos arriba
   }
 
   bufferOf(session) {

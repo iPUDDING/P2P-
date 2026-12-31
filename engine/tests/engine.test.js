@@ -274,7 +274,7 @@ test('la urgencia sigue a lo que se está mirando y la falta de espacio no borra
     const second = t.engine.reader(session, v, 4 * 1024 * 1024, () => {});
     assert.equal(Math.min(...urgent().map((s) => s.from)), piece(v, 4 * 1024 * 1024));
     assert.ok(urgent().every((s) => inside(s, v)), 'el archivo que se dejó de mirar ya no urge');
-    assert.equal(session.applied.filter((s) => s.priority === 0).length, 2);
+    assert.ok([v, x].every((i) => session.applied.some((s) => s.priority === 0 && inside(s, i))), "los dos archivos siguen bajando de fondo");
     second.done();
 
     t.engine.seek(id, v, { byte: 1024 * 1024 });

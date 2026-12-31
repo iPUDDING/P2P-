@@ -22,7 +22,8 @@ La URL de video acepta `GET`, `HEAD` y `Range` (200, 206, 416). Si los datos aú
 tras 60 s sin recibir nada corta la conexión.
 Si el archivo no entra en el disco, responde 507 (`no_space`) y no toca lo ya elegido.
 
-Mientras alguien mira, las piezas se piden en orden; cuando solo se descarga, primero las más raras.
+Alrededor de lo que se está mirando las piezas se piden en orden; el resto, en tramos con un orden al azar
+propio de cada receptor, para que varios se pasen partes entre ellos.
 
 Estados del búfer: `initializing`, `preparing`, `ready`, `stable`, `low`, `recovering`, `no_sources`,
 `error`. Los segundos salen de `duration` o `bitrate`; si no se indican se suponen 8 Mbit/s.
