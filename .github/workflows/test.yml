@@ -69,3 +69,5 @@ jobs:
           name: P2P-Share-Windows
           path: |
             dist/P2P-Share-Windows/**
+          include-hidden-files: true
+          if-no-files-found: error
