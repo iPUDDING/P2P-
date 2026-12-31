@@ -1,0 +1,40 @@
+name: Prueba en internet
+on:
+  push:
+    branches: [claude/prueba-internet]
+jobs:
+  internet:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Instalar reproductores (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq vlc mpv > /dev/null
+          echo "VLC=$(which cvlc)" >> "$GITHUB_ENV"
+          echo "MPV=$(which mpv)" >> "$GITHUB_ENV"
+          cd engine && npm ci --omit=dev --no-audit --no-fund
+      - name: Instalar VLC (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install vlc -y --no-progress
+          "VLC=C:\Program Files\VideoLAN\VLC\vlc.exe" >> $env:GITHUB_ENV
+          # parse-torrent lo necesita la comprobación; el motor lo instala el propio .bat
+      - name: Probar
+        working-directory: engine
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # El .bat hace la primera instalación, como en la PC de una persona.
+            printf '\n' | cmd //c '..\torrent-ver-windows.bat' || true
+            test -f node_modules/.package-lock.json
+          fi
+          node scripts/internet.mjs
