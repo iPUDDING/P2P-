@@ -9,7 +9,7 @@
     "start": "node server.js",
     "https": "node server.js --https",
     "share": "node scripts/share.js",
-    "test": "node --test"
+    "test": "node --test tests/*.test.js"
   },
   "engines": {
     "node": ">=20"
