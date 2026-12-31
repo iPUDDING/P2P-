@@ -1,7 +1,6 @@
 // API local /v1 y entrega de video por rangos. Solo escucha en 127.0.0.1.
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { once } from 'node:events';
 import { EngineError, contentType } from './engine.js';
 
 const MAX_BODY = 8 * 1024 * 1024;
@@ -109,7 +108,7 @@ export function createBridge(engine, { token, origins = [], stallMs = 60000 }) {
         const b = await body(req);
         await engine.ready(id);
         const n = index(b.file);
-        engine.file(engine.get(id), n);
+        await engine.checkSpace(engine.get(id), n);
         engine.setMedia(id, n, b);
         engine.seek(id, n, { byte: 0 });
         return send(res, 200, { url: `${base()}/v1/stream/${id}/${n}?token=${streamToken(id, n)}` });
@@ -131,8 +130,22 @@ export function createBridge(engine, { token, origins = [], stallMs = 60000 }) {
     }
   }
 
+  // Espera lugar para seguir escribiendo, sin dejar oyentes colgados en cada vuelta.
+  const drained = (res) => new Promise((resolve) => {
+    const done = () => {
+      res.off('drain', done);
+      res.off('close', done);
+      resolve();
+    };
+    res.on('drain', done);
+    res.on('close', done);
+  });
+
   async function stream(req, res, id, n) {
-    const session = await engine.ready(id);
+    await engine.ready(id);
+    await engine.checkSpace(engine.get(id), n);
+    const session = await engine.ready(id); // por si se pausó o borró mientras tanto
+    if (req.socket.destroyed) return; // el reproductor se fue mientras esperábamos
     const file = engine.file(session, n);
     const range = parseRange(req.headers.range, file.length);
     if (range === false) {
@@ -163,7 +176,7 @@ export function createBridge(engine, { token, origins = [], stallMs = 60000 }) {
     for await (const chunk of source) {
       if (res.destroyed) break;
       clearTimeout(timer); // si el reproductor está en pausa no es falta de fuentes
-      if (!res.write(chunk)) await Promise.race([once(res, 'drain'), once(res, 'close')]);
+      if (!res.write(chunk)) await drained(res);
       reader.advance(chunk.length);
       arm();
     }

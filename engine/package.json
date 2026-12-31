@@ -7,7 +7,7 @@
   "license": "MIT",
   "engines": { "node": ">=22" },
   "bin": { "p2p-engine": "cli.js" },
-  "scripts": { "start": "node cli.js serve", "test": "node --test tests/*.test.js" },
+  "scripts": { "start": "node cli.js serve", "test": "node --test --test-force-exit tests/*.test.js" },
   "dependencies": { "webtorrent": "3.0.21" },
-  "devDependencies": { "bittorrent-tracker": "11.2.3", "bittorrent-dht": "^11.0.12" }
+  "devDependencies": { "bencode": "^4.0.1", "bittorrent-dht": "^11.0.12", "bittorrent-tracker": "11.2.3" }
 }

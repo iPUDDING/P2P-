@@ -24,8 +24,12 @@ subís** a otras personas lo que vas bajando, y quienes participan del torrent v
 | `P2P_UPLOAD_KBPS` | Límite de subida (frena todo el tráfico saliente) |
 | `P2P_MAX_CONNS` | Máximo de conexiones por torrent (55) |
 | `P2P_TRACKERS` | Trackers extra, separados por comas |
-| `P2P_PORT` | Puerto de la API (3900) |
+| `P2P_PORT` | Puerto de la API (3900 con `serve`; al ver o compartir, uno libre) |
 | `P2P_ORIGINS` | Páginas web autorizadas a usar la API |
+
+Sin trackers, quien descarga te encuentra por la red DHT, que puede tardar unos minutos.
+
+Para desarrollar: `npm ci`, `npm test` y `node scripts/bench.mjs 200` (medición local).
 
 Para integrarlo con una aplicación: [../docs/INTEGRATION.md](../docs/INTEGRATION.md).
 

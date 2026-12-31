@@ -10,6 +10,7 @@ import { once } from 'node:events';
 import WebTorrent from 'webtorrent';
 import { Server as Tracker } from 'bittorrent-tracker';
 import DHT from 'bittorrent-dht';
+import bencode from 'bencode';
 import { Engine } from '../src/engine.js';
 import { createBridge, parseRange } from '../src/bridge.js';
 import { plan, contiguousBytes, bufferState } from '../src/planner.js';
@@ -253,4 +254,66 @@ test('rangos, plan y estados del búfer', () => {
   assert.equal(bufferState({ ...base, seconds: 1, previous: 'stable' }), 'low');
   assert.equal(bufferState({ ...base, seconds: 8, previous: 'low' }), 'recovering');
   assert.equal(bufferState({ ...base, seconds: 1, peers: 0, previous: 'ready' }), 'no_sources');
+});
+
+test('la urgencia sigue a lo que se está mirando y la falta de espacio no borra lo elegido', async () => {
+  const t = await setup({ client: { ...offline, tracker: false } }); // sin peers: solo se miran las prioridades
+  try {
+    const session = await t.engine.add(Buffer.from(meta.torrentFile));
+    const id = session.id;
+    await t.engine.ready(id);
+    const files = t.engine.files(id);
+    const v = files.find((f) => f.name === 'video.mp4').index;
+    const x = files.find((f) => f.name === 'extra.bin').index;
+    const piece = (index, byte) => Math.floor((session.torrent.files[index].offset + byte) / session.torrent.pieceLength);
+    const inside = (s, index) => s.from >= piece(index, 0) && s.to <= piece(index, session.torrent.files[index].length - 1);
+    const urgent = () => session.applied.filter((s) => s.priority > 0);
+
+    const first = t.engine.reader(session, x, 0, () => {});
+    first.done();
+    const second = t.engine.reader(session, v, 4 * 1024 * 1024, () => {});
+    assert.equal(Math.min(...urgent().map((s) => s.from)), piece(v, 4 * 1024 * 1024));
+    assert.ok(urgent().every((s) => inside(s, v)), 'el archivo que se dejó de mirar ya no urge');
+    assert.equal(session.applied.filter((s) => s.priority === 0).length, 2);
+    second.done();
+
+    t.engine.seek(id, v, { byte: 1024 * 1024 });
+    assert.equal(Math.min(...urgent().map((s) => s.from)), piece(v, 1024 * 1024));
+
+    await t.engine.select(id, v);
+    t.engine.statfs = async () => ({ bavail: 0, bsize: 4096 });
+    const full = await t.api('POST', `/sessions/${id}/download`, { file: x });
+    assert.equal(full.status, 507);
+    assert.deepEqual([...session.selected], [v]);
+    assert.equal((await t.api('POST', `/sessions/${id}/stream`, { file: v })).status, 507);
+  } finally {
+    await t.close();
+  }
+});
+
+test('un torrent con nombres maliciosos no puede salirse de la carpeta de descargas', async () => {
+  const t = await setup({ client: { ...offline, tracker: false } });
+  try {
+    const cases = [
+      { name: 'x', files: [['..', '..', 'malo']] },
+      { name: 'x', files: [['..\\..\\malo']] },
+      { name: '..', files: [['..', 'malo']] },
+      { name: '../../malo' },
+      { name: '/etc/malo' },
+    ];
+    for (const { name, files } of cases) {
+      const info = { name, 'piece length': 16384, pieces: crypto.randomBytes(20) };
+      if (files) info.files = files.map((p) => ({ length: 5, path: p }));
+      else info.length = 5;
+      const { id } = await t.engine.add(Buffer.from(bencode.encode({ info })));
+      await t.engine.ready(id);
+      const folder = path.join(t.dir, id);
+      for (const file of t.engine.get(id).torrent.files) {
+        const target = path.resolve(folder, file.path);
+        assert.ok(target.startsWith(folder + path.sep), `${JSON.stringify(name)} ${JSON.stringify(files)} → ${target}`);
+      }
+    }
+  } finally {
+    await t.close();
+  }
 });

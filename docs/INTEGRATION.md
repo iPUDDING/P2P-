@@ -20,6 +20,9 @@ Los cuerpos son JSON (`Content-Type: application/json`). Errores: `{"error":{"co
 
 La URL de video acepta `GET`, `HEAD` y `Range` (200, 206, 416). Si los datos aún no llegaron, espera;
 tras 60 s sin recibir nada corta la conexión.
+Si el archivo no entra en el disco, responde 507 (`no_space`) y no toca lo ya elegido.
+
+Mientras alguien mira, las piezas se piden en orden; cuando solo se descarga, primero las más raras.
 
 Estados del búfer: `initializing`, `preparing`, `ready`, `stable`, `low`, `recovering`, `no_sources`,
 `error`. Los segundos salen de `duration` o `bitrate`; si no se indican se suponen 8 Mbit/s.

@@ -20,6 +20,8 @@ if (command !== 'serve' && !target) {
   const question = command === 'play' ? 'Pegá el enlace magnet (o la ruta del .torrent) y apretá Enter:\n> ' : 'Arrastrá acá el archivo que querés compartir y apretá Enter:\n> ';
   target = (await rl.question(question)).trim().replace(/^["']|["']$/g, '');
   rl.close();
+  // Al arrastrar un archivo en Mac y Linux, los espacios llegan como "\ ".
+  if (process.platform !== 'win32' && !target.startsWith('magnet:')) target = target.replace(/\\(.)/g, '$1');
 }
 
 const engine = new Engine({
@@ -28,6 +30,7 @@ const engine = new Engine({
   uploadLimit: env.P2P_UPLOAD_KBPS ? Number(env.P2P_UPLOAD_KBPS) * 1024 : -1,
   maxConns: Number(env.P2P_MAX_CONNS) || 55,
   trackers: (env.P2P_TRACKERS ?? '').split(',').filter(Boolean),
+  persist: command === 'serve', // ver un video no toca la lista guardada del motor
 });
 engine.on('warning', (error) => env.P2P_DEBUG && console.error('aviso:', error.message));
 const stop = async () => {
@@ -56,12 +59,13 @@ if (command === 'seed') {
   if (!fs.existsSync(tokenFile)) fs.writeFileSync(tokenFile, crypto.randomBytes(24).toString('hex'), { mode: 0o600 });
   const token = env.P2P_TOKEN ?? fs.readFileSync(tokenFile, 'utf8').trim();
   const server = createBridge(engine, { token, origins: (env.P2P_ORIGINS ?? '').split(',').filter(Boolean) });
-  const port = Number(env.P2P_PORT ?? 3900);
+  // Para ver un video sirve cualquier puerto libre; así no choca con un motor ya abierto.
+  const port = Number(env.P2P_PORT ?? (command === 'serve' ? 3900 : 0));
   server.on('error', (error) => {
     console.error(error.code === 'EADDRINUSE' ? `El puerto ${port} ya está en uso: ¿el motor ya está abierto?` : error.message);
     process.exit(1);
   });
-  await engine.restore();
+  if (command === 'serve') await engine.restore();
   server.listen(port, '127.0.0.1', async () => {
     const api = `http://127.0.0.1:${server.address().port}/v1`;
     if (command === 'serve') {
@@ -76,13 +80,14 @@ if (command === 'seed') {
     };
     try {
       const source = /^(magnet:|[0-9a-f]{40}$)/i.test(target) ? { magnet: target } : { torrent: fs.readFileSync(target).toString('base64') };
-      console.log('\nBuscando el contenido…');
+      console.log('\nBuscando el contenido… (puede tardar unos minutos)');
       const { id } = await call('/sessions', source);
+      await engine.ready(id, 10 * 60 * 1000);
       const { files } = await call(`/sessions/${id}/files`);
       const video = files.filter((f) => f.media).sort((a, b) => b.size - a.size)[0];
       if (!video) throw new Error('Ese torrent no tiene video ni audio.');
       const { url } = await call(`/sessions/${id}/stream`, { file: video.index });
-      console.log(`\n${video.name}\n\nAbrí esta dirección en VLC (Medio → Abrir ubicación de red):\n\n${url}\n\nDejá esta ventana abierta. Para salir: Ctrl+C\n`);
+      console.log(`\n${video.name}\n\nAbrí esta dirección en VLC (Medio → Abrir ubicación de red):\n\n${url}\n\nLo que se va bajando queda en:\n${path.join(dir, id)}\n\nDejá esta ventana abierta. Para salir: Ctrl+C\n`);
       setInterval(() => {
         const s = engine.status(id);
         process.stdout.write(`\rpeers: ${s.peers}  bajada: ${(s.downloadSpeed / 1e6).toFixed(1)} MB/s  búfer: ${s.buffer.state} ${Math.round(s.buffer.seconds ?? 0)} s      `);

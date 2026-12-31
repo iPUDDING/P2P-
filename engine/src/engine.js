@@ -28,20 +28,31 @@ export class EngineError extends Error {
     this.code = code;
   }
 }
+// WebTorrent (3.0.21) vuelve a revisar las piezas ya bajadas cada vez que elige "la más
+// rara", y la descarga se va frenando a medida que avanza. Se las sacamos de la búsqueda.
+function skipOwnedPieces(torrent) {
+  const map = torrent._rarityMap;
+  if (!map) return;
+  const find = map.getRarestPiece.bind(map);
+  map.getRarestPiece = (filter) => find((i) => !torrent.bitfield.get(i) && filter(i));
+}
+
 const bad = (message) => new EngineError(400, 'bad_request', message);
 const INFOHASH = /^[0-9a-f]{40}$/;
 
 export class Engine extends EventEmitter {
   /**
    * @param {object} o dir (obligatorio), share (subir a otros), uploadLimit (bytes/s, -1 sin límite),
-   * maxConns, trackers (se agregan a cada torrent), client (opciones extra de WebTorrent)
+   * maxConns, trackers (se agregan a cada torrent), persist (guardar la lista de sesiones),
+   * client (opciones extra de WebTorrent)
    */
-  constructor({ dir, share = true, uploadLimit = -1, maxConns = 55, trackers = [], client = {} }) {
+  constructor({ dir, share = true, uploadLimit = -1, maxConns = 55, trackers = [], persist = true, client = {} }) {
     super();
     this.dir = path.resolve(dir);
     this.stateDir = path.join(this.dir, '.estado');
     fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
     this.share = share;
+    this.persist = persist;
     this.trackers = trackers;
     // uploadLimit frena TODO lo saliente (también los pedidos): 0 trabaría la descarga.
     this.client = new WebTorrent({ maxConns, uploadLimit: uploadLimit > 0 ? uploadLimit : -1, ...client });
@@ -50,6 +61,8 @@ export class Engine extends EventEmitter {
     this.timer = setInterval(() => this.sessions.forEach((s) => this.#replan(s)), 500);
     this.timer.unref();
   }
+
+  statfs = fsp.statfs; // reemplazable en las pruebas
 
   async restore() {
     let saved = [];
@@ -86,7 +99,7 @@ export class Engine extends EventEmitter {
     if (this.sessions.has(id)) return this.sessions.get(id);
     const session = {
       id, source: Buffer.isBuffer(source) ? null : source, trackers, paused, name: parsed.name ?? id,
-      selected: new Set(selected), torrent: null, applied: [], readers: new Set(), position: new Map(),
+      selected: new Set(selected), torrent: null, applied: [], readers: new Set(), position: new Map(), hint: null,
       bitrate: new Map(), buffer: 'initializing', error: null, torrentFile: Buffer.isBuffer(source) ? source : null,
     };
     this.sessions.set(id, session);
@@ -120,6 +133,7 @@ export class Engine extends EventEmitter {
     });
     torrent.on('warning', (error) => this.emit('warning', error));
     torrent.on('ready', () => {
+      skipOwnedPieces(torrent);
       session.name = torrent.name;
       session.torrentFile = Buffer.from(torrent.torrentFile);
       fsp.writeFile(this.#torrentPath(session.id), session.torrentFile).catch((e) => this.emit('warning', e));
@@ -199,35 +213,43 @@ export class Engine extends EventEmitter {
   async select(id, index, on = true) {
     const session = this.get(id);
     this.file(session, index);
-    if (on) session.selected.add(index);
-    else session.selected.delete(index);
-    await this.#checkSpace(session);
+    if (on) {
+      await this.checkSpace(session, index);
+      session.selected.add(index);
+    } else {
+      session.selected.delete(index);
+      if (![...session.readers].some((r) => r.index === index)) {
+        session.position.delete(index);
+        if (session.hint?.index === index) session.hint = null;
+      }
+    }
     this.#replan(session);
     await this.#save();
   }
 
-  async #checkSpace(session) {
-    const needed = [...session.selected].reduce((sum, i) => {
-      const file = session.torrent.files[i];
-      return sum + file.length - verifiedBytes(session.torrent, file);
-    }, 0);
-    const { bavail, bsize } = await fsp.statfs(this.dir);
-    if (needed > bavail * bsize) {
-      session.selected.clear();
-      throw new EngineError(507, 'no_space', 'No hay espacio suficiente en el disco');
-    }
+  /** Falla si lo que ya se está bajando, más este archivo, no entra en el disco. */
+  async checkSpace(session, index) {
+    this.file(session, index);
+    const { torrent } = session;
+    const remaining = (i) => torrent.files[i].length - verifiedBytes(torrent, torrent.files[i]);
+    if (!remaining(index)) return; // ya está en el disco
+    const wanted = new Set([...session.selected, ...session.position.keys(), index]);
+    const needed = [...wanted].reduce((sum, i) => sum + remaining(i), 0);
+    const { bavail, bsize } = await this.statfs(this.dir);
+    if (needed > bavail * bsize) throw new EngineError(507, 'no_space', 'No hay espacio suficiente en el disco');
   }
 
   /** Un lector (petición HTTP) avisa por dónde va, para priorizar alrededor. */
   reader(session, index, start, close) {
     const reader = { index, position: start, close };
     session.readers.add(reader);
-    session.position.set(index, start);
+    session.hint = null; // el reproductor ya dijo dónde está
+    this.#touch(session, index, start);
     this.#replan(session);
     return {
       advance: (bytes) => {
         reader.position += bytes;
-        session.position.set(index, reader.position);
+        this.#touch(session, index, reader.position);
       },
       done: () => {
         session.readers.delete(reader);
@@ -242,8 +264,16 @@ export class Engine extends EventEmitter {
     const file = this.file(session, index);
     const target = byte ?? (Number.isFinite(seconds) ? seconds * (session.bitrate.get(index) ?? DEFAULT_BITRATE) : NaN);
     if (!Number.isFinite(target) || target < 0) throw bad('Indicá "byte" o "seconds"');
-    session.position.set(index, Math.min(Math.floor(target), Math.max(0, file.length - 1)));
+    const position = Math.min(Math.floor(target), Math.max(0, file.length - 1));
+    session.hint = { index, position };
+    this.#touch(session, index, position);
     this.#replan(session);
+  }
+
+  // La última entrada del mapa es siempre lo más reciente.
+  #touch(session, index, position) {
+    session.position.delete(index);
+    session.position.set(index, position);
   }
 
   setMedia(id, index, { bitrate, duration }) {
@@ -258,13 +288,17 @@ export class Engine extends EventEmitter {
   #replan(session) {
     const { torrent } = session;
     if (!torrent?.ready || torrent.destroyed) return;
+    // Todo lo elegido o abierto se baja; la urgencia es solo para donde se está mirando ahora.
     const wanted = new Map();
-    for (const index of session.selected) wanted.set(index, []);
-    for (const [index, position] of session.position) wanted.set(index, [position]);
-    for (const reader of session.readers) {
-      const list = wanted.get(reader.index);
-      if (!list.includes(reader.position)) list.push(reader.position);
-    }
+    for (const index of [...session.selected, ...session.position.keys()]) wanted.set(index, []);
+    const urgent = (index, position) => {
+      const list = wanted.get(index);
+      if (list && !list.includes(position)) list.push(position);
+    };
+    for (const reader of session.readers) urgent(reader.index, reader.position);
+    if (session.hint) urgent(session.hint.index, session.hint.position);
+    const latest = [...session.position].at(-1);
+    if (latest && !session.readers.size) urgent(...latest);
     const next = [];
     for (const [index, positions] of wanted) {
       const file = torrent.files[index];
@@ -279,8 +313,9 @@ export class Engine extends EventEmitter {
       for (const s of next) torrent._select(s.from, s.to, s.priority, null, true);
       session.applied = next;
     }
-    // Lo urgente en orden; el resto, las piezas más raras primero (lo decide la prioridad).
-    torrent.strategy = 'rarest';
+    // Mirando: en orden (llega antes lo que se necesita). Solo descargando: las piezas más
+    // raras primero, que es mejor para los demás que comparten.
+    torrent.strategy = session.readers.size || session.hint ? 'sequential' : 'rarest';
   }
 
   bufferOf(session) {
@@ -353,6 +388,7 @@ export class Engine extends EventEmitter {
   }
 
   #save() {
+    if (!this.persist) return Promise.resolve();
     const data = JSON.stringify([...this.sessions.values()].map((s) => ({
       id: s.id, source: s.source, trackers: s.trackers, paused: s.paused, selected: [...s.selected],
     })));
