@@ -36,7 +36,8 @@ porcentual frente a P2P Share 3.0: son usos distintos y no se compararon.
 - Intercambio en ambos sentidos con libtorrent 2.1.3 (`scripts/interop.mjs`), repetido con el
   código final.
 
-El resultado en Windows y Linux se ve en la pestaña **Actions** de GitHub.
+En GitHub Actions las pruebas del motor pasan en Ubuntu y en Windows (11 de 11; en Windows la prueba
+de punta a punta ejecuta los `.bat`).
 
 ## Pruebas pendientes
 - Internet real: DHT pública, routers, peers ajenos, conexiones lentas de verdad.
