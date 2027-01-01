@@ -274,7 +274,7 @@ test('la urgencia sigue a lo que se está mirando y la falta de espacio no borra
     const second = t.engine.reader(session, v, 4 * 1024 * 1024, () => {});
     assert.equal(Math.min(...urgent().map((s) => s.from)), piece(v, 4 * 1024 * 1024));
     assert.ok(urgent().every((s) => inside(s, v)), 'el archivo que se dejó de mirar ya no urge');
-    assert.equal(session.applied.filter((s) => s.priority === 0).length, 2);
+    assert.ok([v, x].every((i) => session.applied.some((s) => s.priority === 0 && inside(s, i))), "los dos archivos siguen bajando de fondo");
     second.done();
 
     t.engine.seek(id, v, { byte: 1024 * 1024 });
@@ -313,6 +313,42 @@ test('un torrent con nombres maliciosos no puede salirse de la carpeta de descar
         assert.ok(target.startsWith(folder + path.sep), `${JSON.stringify(name)} ${JSON.stringify(files)} → ${target}`);
       }
     }
+  } finally {
+    await t.close();
+  }
+});
+
+test('torrents dañados se rechazan y quien espera se entera enseguida', async () => {
+  const t = await setup({ client: { ...offline, tracker: false } });
+  try {
+    const hash = () => crypto.randomBytes(20);
+    const broken = [
+      { 'piece length': -16384, pieces: hash(), length: 5 },
+      { 'piece length': 2 ** 40, pieces: hash(), length: 5 },
+      { 'piece length': 16384, pieces: crypto.randomBytes(7), length: 5 },
+      { 'piece length': 16384, pieces: hash(), length: 1e15 },
+      { 'piece length': 16384, pieces: hash(), length: -5 },
+    ];
+    for (const info of broken) {
+      await assert.rejects(t.engine.add(Buffer.from(bencode.encode({ info: { name: 'x', ...info } }))), { status: 400 });
+    }
+    // Lo mismo cuando los metadatos llegan de un peer (magnet).
+    const info = { name: 'x', 'piece length': 16384, pieces: hash(), length: 1e15 };
+    const bytes = Buffer.from(bencode.encode({ info }));
+    const bad = await t.engine.add('c'.repeat(40));
+    const waiting = assert.rejects(t.engine.ready(bad.id), { code: 'bad_torrent' });
+    await bad.torrent._onMetadata(bytes);
+    await waiting;
+    assert.equal(t.engine.status(bad.id).state, 'error');
+    // Al pausar o borrar, los que esperan no quedan colgados.
+    const slow = await t.engine.add('d'.repeat(40));
+    const paused = assert.rejects(t.engine.ready(slow.id), { code: 'paused' });
+    await t.engine.pause(slow.id);
+    await paused;
+    await t.engine.resume(slow.id);
+    const removed = Array.from({ length: 15 }, () => assert.rejects(t.engine.ready(slow.id), { code: 'not_found' }));
+    await t.engine.remove(slow.id);
+    await Promise.all(removed);
   } finally {
     await t.close();
   }

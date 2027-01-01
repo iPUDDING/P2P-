@@ -44,6 +44,25 @@ function launch(command, env) {
   };
 }
 
+test('un Enter en blanco o una ruta que no existe no comparten nada', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vacio-'));
+  const run = (command, input, target) => spawnSync(process.execPath, ['cli.js', command, ...(target ? [target] : [])], {
+    cwd: engineDir, input, encoding: 'utf8', timeout: 30000, env: { ...process.env, P2P_DIR: path.join(tmp, 'datos') },
+  });
+  for (const [command, input, target, message] of [
+    ['seed', '\n', null, /No escribiste nada/],
+    ['play', '\n', null, /No escribiste nada/],
+    ['seed', '', path.join(tmp, 'no-existe'), /No encuentro/],
+    ['seed', '', os.homedir(), /Por seguridad/],
+    ['seed', '', tmp, /Por seguridad/],
+    ['play', 'hola\n', null, /no es un magnet/],
+  ]) {
+    const result = run(command, input, target);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, message);
+  }
+});
+
 test('compartir un archivo con un lanzador y verlo con el otro', { timeout: 150000 }, async () => {
   const tracker = new Tracker({ udp: false, ws: false, stats: false });
   tracker.listen(0, '127.0.0.1');

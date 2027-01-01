@@ -1,6 +1,6 @@
 # Informe: motor de distribución y video (engine 0.1.0)
 
-Rama `claude/motor-torrent`. `main` no se tocó y la versión de la aplicación sigue en 3.0.0.
+Rama `claude/motor-torrent`. La versión de la aplicación sigue en 3.0.0.
 
 ## Se conserva de la versión original
 Salas, invitaciones, QR, WebRTC, cifrado de extremo a extremo, envío privado de archivos, mensajes,
@@ -15,35 +15,62 @@ modifica ese código. Las 60 pruebas originales pasan.
 - Estado del búfer, límite de subida, opción de no compartir, control de espacio en disco.
 - Lanzadores de Windows para ver y compartir.
 
-## Rendimiento medido
-`node scripts/bench.mjs 200`: 200 MB, 2 seeders, 2 CPU, todo en una máquina. **No representa internet.**
+## Errores encontrados en la revisión y corregidos
+La primera entrega (la que está en `main` como v0.0.2) tiene estos errores:
+
+- Un torrent dañado o malicioso podía cerrar el motor por falta de memoria; otros inválidos se aceptaban.
+- Al compartir, apretar Enter sin escribir nada publicaba la carpeta actual.
+- Con npm 12, que bloquea un paso de instalación necesario, el motor no arrancaba.
+- Con varios receptores a la vez tardaba más que bajando cada uno directo del origen.
+- Al pausar o borrar una sesión, los pedidos que la esperaban quedaban colgados hasta un minuto.
+- Una instalación a medias no se repetía, y algunos errores de uso daban mensajes confusos.
+
+## Prueba con internet real
+`node scripts/internet.mjs` en máquinas de GitHub, con la película libre Sintel (129 MB), su magnet
+público y npm 12. Son servidores con muy buena conexión: en una casa será más lento.
+
+| | Windows (Node 26, con el `.bat`) | Ubuntu (Node 24) |
+|---|---|---|
+| Primer MB | 0,6 s | 0,4 s |
+| Salto al final | 1,2 s | 0,3 s |
+| VLC desde el comienzo y saltando al minuto 8 | Bien | Bien |
+| mpv desde el minuto 5 | No probado | Bien |
+| Película entera: piezas idénticas | 985 de 985 | 985 de 985 |
+| Solo DHT y trackers (sin servidor de respaldo): primer MB | 3,6 s | 4,9 s |
+
+## Varios receptores a la vez
+`node scripts/swarm.mjs [receptores] [MB] [MB/s del origen]`, todo en una máquina de 2 CPU,
+16 MB y el origen limitado a 4 MB/s.
+
+| Receptores | Resultado |
+|---|---|
+| 10 | 27 s (antes de corregir: 73 a 97 s; bajando solo del origen serían 40 s). Los receptores aportaron el 83%. |
+| 25 | Las 25 copias idénticas, en 154 a 198 s. El procesador se satura, así que el tiempo no sirve como medida. |
+| 50 | No probado. |
+
+Para repartir mejor, el grueso del archivo se pide en tramos con un orden al azar propio de cada
+receptor. No se usa "la pieza más rara primero": en WebTorrent 3.0.21 resultó muy lento.
+
+## Rendimiento local
+`node scripts/bench.mjs 200`: 200 MB, 2 seeders, 2 CPU. **No representa internet.**
 
 | Caso | Velocidad |
 |---|---|
-| Ver por HTTP con el motor | 63–65 MB/s, primer byte en ~215 ms |
-| Descargar un archivo con el motor | 47–48 MB/s |
-| Descargar con WebTorrent sin nada encima | 108 MB/s |
+| Ver por HTTP con el motor | 58 MB/s, primer byte en 233 ms |
+| Descargar un archivo con el motor | 103 MB/s |
+| Descargar con WebTorrent sin nada encima | 94 MB/s |
 
-Una primera versión del motor daba entre 4 y 14 MB/s al ver por HTTP: la elección de "la pieza más
-rara" de WebTorrent revisaba una y otra vez las piezas ya bajadas. Está corregido. No hay una mejora
-porcentual frente a P2P Share 3.0: son usos distintos y no se compararon.
+No se compara con P2P Share 3.0: son usos distintos.
 
-## Pruebas que pasan
-- 11 pruebas del motor con peers, tracker y DHT locales: contenido idéntico, saltos, red lenta, pausa
-  y reinicio, no compartir, sin fuentes, control de acceso, prioridades, disco lleno, nombres de
-  archivo maliciosos y los lanzadores de punta a punta.
-- 60 pruebas originales.
-- Intercambio en ambos sentidos con libtorrent 2.1.3 (`scripts/interop.mjs`), repetido con el
-  código final.
-
-En GitHub Actions las pruebas del motor pasan en Ubuntu y en Windows (11 de 11; en Windows la prueba
-de punta a punta ejecuta los `.bat`).
+## Otras pruebas que pasan
+- 13 pruebas del motor con peers, tracker y DHT locales, en Ubuntu y Windows (GitHub Actions).
+- Intercambio en ambos sentidos con libtorrent 2.1.3 (`scripts/interop.mjs`), con el código final.
 
 ## Pruebas pendientes
-- Internet real: DHT pública, routers, peers ajenos, conexiones lentas de verdad.
-- Reproductores: VLC, Stremio, Nuvio, Vetro+. Ninguno está probado.
-- Los lanzadores en la computadora de una persona (doble clic y arrastrar el archivo).
-- macOS, sesiones de muchas horas, torrents muy grandes o con miles de archivos.
+- Una conexión de casa, detrás de un router (NAT), y peers ajenos desde ahí.
+- Nuvio, Stremio y Vetro+.
+- El doble clic y el arrastrar archivos hechos por una persona.
+- macOS, 50 o más receptores, computadoras separadas, sesiones de muchas horas.
 
 ## Límites conocidos
 - No hay instalador: hace falta Node.js 22 o más nuevo y conexión la primera vez.

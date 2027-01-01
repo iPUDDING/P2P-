@@ -177,6 +177,7 @@ export function createBridge(engine, { token, origins = [], stallMs = 60000 }) {
       if (res.destroyed) break;
       clearTimeout(timer); // si el reproductor está en pausa no es falta de fuentes
       if (!res.write(chunk)) await drained(res);
+      if (res.destroyed) break;
       reader.advance(chunk.length);
       arm();
     }

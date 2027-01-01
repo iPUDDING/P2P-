@@ -27,6 +27,8 @@ subís** a otras personas lo que vas bajando, y quienes participan del torrent v
 | `P2P_PORT` | Puerto de la API (3900 con `serve`; al ver o compartir, uno libre) |
 | `P2P_ORIGINS` | Páginas web autorizadas a usar la API |
 
+La primera vez, Windows puede preguntar si permitís que Node.js use la red: aceptá para redes privadas.
+
 Sin trackers, quien descarga te encuentra por la red DHT, que puede tardar unos minutos.
 
 Para desarrollar: `npm ci`, `npm test` y `node scripts/bench.mjs 200` (medición local).

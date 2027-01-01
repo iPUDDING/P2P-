@@ -28,16 +28,53 @@ export class EngineError extends Error {
     this.code = code;
   }
 }
-// WebTorrent (3.0.21) vuelve a revisar las piezas ya bajadas cada vez que elige "la más
-// rara", y la descarga se va frenando a medida que avanza. Se las sacamos de la búsqueda.
-function skipOwnedPieces(torrent) {
-  const map = torrent._rarityMap;
-  if (!map) return;
-  const find = map.getRarestPiece.bind(map);
-  map.getRarestPiece = (filter) => find((i) => !torrent.bitfield.get(i) && filter(i));
+// El grueso de un archivo se baja por tramos en un orden al azar propio de cada receptor: así
+// varios receptores consiguen partes distintas y se las pasan entre ellos. (La opción "rarest"
+// de WebTorrent 3.0.21 resultó muy lenta con varios receptores.)
+const SEGMENTS = 64;
+function scatter({ from, to }) {
+  const size = Math.ceil((to - from + 1) / SEGMENTS);
+  const segments = [];
+  for (let i = from; i <= to; i += size) segments.push({ from: i, to: Math.min(to, i + size - 1), priority: 0 });
+  for (let i = segments.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [segments[i], segments[j]] = [segments[j], segments[i]];
+  }
+  return segments;
 }
 
 const bad = (message) => new EngineError(400, 'bad_request', message);
+const pausedError = () => new EngineError(409, 'paused', 'La sesión está en pausa');
+
+// Un torrent lo arma cualquiera y WebTorrent reserva memoria según lo que diga: se revisa antes.
+// Límites holgados: los torrents reales usan piezas de hasta 64 MiB y pocos miles de archivos.
+const MAX_PIECE_LENGTH = 128 * 1024 * 1024;
+const MAX_PIECES = 500_000;
+const MAX_FILES = 50_000;
+
+function checkMetadata({ pieceLength, length, files, pieces }) {
+  const whole = (n) => Number.isSafeInteger(n) && n >= 0;
+  const ok = whole(pieceLength) && pieceLength > 0 && pieceLength <= MAX_PIECE_LENGTH && whole(length)
+    && files.length > 0 && files.length <= MAX_FILES && files.every((f) => f.path && whole(f.length))
+    && pieces.length <= MAX_PIECES && pieces.length === Math.ceil(length / pieceLength)
+    && pieces.every((hash) => hash.length === 40);
+  if (!ok) throw new EngineError(400, 'bad_torrent', 'El torrent tiene datos dañados o desmesurados');
+}
+
+// Los metadatos de un magnet los mandan desconocidos: pasan por la misma revisión.
+function guardMetadata(torrent) {
+  const accept = torrent._onMetadata.bind(torrent);
+  torrent._onMetadata = async (metadata) => {
+    if (torrent.metadata || torrent.destroyed) return;
+    try {
+      const parsed = metadata.infoHash ? metadata : await parseTorrent(metadata);
+      checkMetadata(parsed);
+      await accept(parsed);
+    } catch (error) {
+      torrent._destroy(error instanceof EngineError ? error : new EngineError(400, 'bad_torrent', 'El torrent tiene datos que no se pueden leer'));
+    }
+  };
+}
 const INFOHASH = /^[0-9a-f]{40}$/;
 
 export class Engine extends EventEmitter {
@@ -96,14 +133,16 @@ export class Engine extends EventEmitter {
     }
     const id = parsed?.infoHash;
     if (!id || !INFOHASH.test(id)) throw bad('No tiene un infohash de BitTorrent v1');
+    if (parsed.info) checkMetadata(parsed);
     if (this.sessions.has(id)) return this.sessions.get(id);
     const session = {
       id, source: Buffer.isBuffer(source) ? null : source, trackers, paused, name: parsed.name ?? id,
       selected: new Set(selected), torrent: null, applied: [], readers: new Set(), position: new Map(), hint: null,
-      bitrate: new Map(), buffer: 'initializing', error: null, torrentFile: Buffer.isBuffer(source) ? source : null,
+      bitrate: new Map(), order: new Map(), buffer: 'initializing', error: null, torrentFile: Buffer.isBuffer(source) ? source : null,
     };
+    // Se guarda antes y sin await: así nadie ve la sesión a medio crear.
+    if (session.torrentFile) fs.writeFileSync(this.#torrentPath(id), session.torrentFile);
     this.sessions.set(id, session);
-    if (session.torrentFile) await fsp.writeFile(this.#torrentPath(id), session.torrentFile);
     if (!paused) this.#start(session);
     if (!restoring) await this.#save();
     return session;
@@ -121,6 +160,13 @@ export class Engine extends EventEmitter {
     session.torrent = torrent;
     session.applied = [];
     session.error = null;
+    session.failure = null;
+    // Quienes esperan los metadatos comparten esta promesa y se enteran si la sesión falla o se detiene.
+    const { promise, resolve, reject } = Promise.withResolvers();
+    promise.catch(() => {});
+    session.waiting = promise;
+    session.stopWaiting = reject;
+    guardMetadata(torrent);
     if (!this.share) {
       torrent.on('wire', (wire) => {
         wire.choke();
@@ -128,23 +174,25 @@ export class Engine extends EventEmitter {
       });
     }
     torrent.on('error', (error) => {
-      session.error = error.message;
+      session.failure = error instanceof EngineError ? error : new EngineError(500, 'torrent_error', `El torrent falló: ${error.message}`);
+      session.error = session.failure.message;
       session.buffer = 'error';
+      reject(session.failure);
     });
     torrent.on('warning', (error) => this.emit('warning', error));
     torrent.on('ready', () => {
-      skipOwnedPieces(torrent);
       session.name = torrent.name;
       session.torrentFile = Buffer.from(torrent.torrentFile);
       fsp.writeFile(this.#torrentPath(session.id), session.torrentFile).catch((e) => this.emit('warning', e));
       this.#replan(session);
-      this.emit('ready', session);
+      resolve();
     });
   }
 
   async #stop(session, destroyStore = false) {
     const { torrent } = session;
     session.torrent = null;
+    session.stopWaiting?.(this.sessions.has(session.id) ? pausedError() : new EngineError(404, 'not_found', 'La sesión se borró'));
     session.readers.forEach((reader) => reader.close());
     session.readers.clear();
     if (torrent && !torrent.destroyed) {
@@ -161,30 +209,27 @@ export class Engine extends EventEmitter {
   /** Espera los metadatos (un magnet tarda hasta encontrar peers). */
   async ready(id, timeoutMs = 60000) {
     const session = this.get(id);
-    if (!session.torrent) throw new EngineError(409, 'paused', 'La sesión está en pausa');
+    if (session.failure) throw session.failure;
+    if (!session.torrent) throw pausedError();
     if (session.torrent.ready) return session;
-    await new Promise((resolve, reject) => {
-      const done = (s) => {
-        if (s !== session) return;
-        cleanup();
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        cleanup();
-        reject(new EngineError(504, 'no_metadata', 'No se consiguieron los metadatos: no hay fuentes disponibles'));
-      }, timeoutMs);
-      const cleanup = () => {
-        clearTimeout(timer);
-        this.off('ready', done);
-      };
-      this.on('ready', done);
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new EngineError(504, 'no_metadata', 'No se consiguieron los metadatos: no hay fuentes disponibles')), timeoutMs);
     });
+    try {
+      await Promise.race([session.waiting, late]);
+    } finally {
+      clearTimeout(timer);
+    }
     return session;
   }
 
   file(session, index) {
-    const file = session.torrent?.ready ? session.torrent.files[index] : undefined;
-    if (!file || !Number.isInteger(index)) throw new EngineError(404, 'no_file', 'No existe ese archivo');
+    if (session.failure) throw session.failure;
+    if (!session.torrent) throw pausedError();
+    if (!session.torrent.ready) throw new EngineError(409, 'not_ready', 'Todavía se están buscando los datos del torrent');
+    const file = Number.isInteger(index) ? session.torrent.files[index] : undefined;
+    if (!file) throw new EngineError(404, 'no_file', 'No existe ese archivo');
     return file;
   }
 
@@ -302,10 +347,16 @@ export class Engine extends EventEmitter {
     const next = [];
     for (const [index, positions] of wanted) {
       const file = torrent.files[index];
-      next.push(...plan({
+      for (const s of plan({
         fileOffset: file.offset, fileLength: file.length, pieceLength: torrent.pieceLength, positions,
         bitrate: session.bitrate.get(index), speed: torrent.downloadSpeed,
-      }));
+      })) {
+        if (s.priority) next.push(s);
+        else {
+          if (!session.order.has(index)) session.order.set(index, scatter(s));
+          next.push(...session.order.get(index));
+        }
+      }
     }
     const key = (s) => `${s.from}-${s.to}-${s.priority}`;
     if (next.map(key).join() !== session.applied.map(key).join()) {
@@ -313,9 +364,7 @@ export class Engine extends EventEmitter {
       for (const s of next) torrent._select(s.from, s.to, s.priority, null, true);
       session.applied = next;
     }
-    // Mirando: en orden (llega antes lo que se necesita). Solo descargando: las piezas más
-    // raras primero, que es mejor para los demás que comparten.
-    torrent.strategy = session.readers.size || session.hint ? 'sequential' : 'rarest';
+    torrent.strategy = 'sequential'; // dentro de cada tramo; el orden de los tramos lo decidimos arriba
   }
 
   bufferOf(session) {
@@ -339,7 +388,7 @@ export class Engine extends EventEmitter {
 
   status(id) {
     const session = this.get(id);
-    const t = session.torrent;
+    const t = session.failure ? null : session.torrent;
     return {
       id, name: session.name, state: session.error ? 'error' : session.paused ? 'paused' : !t?.ready ? 'metadata' : t.done ? 'complete' : 'active',
       size: t?.length ?? null, pieceLength: t?.pieceLength ?? null, downloaded: t?.ready ? t.downloaded : 0,
@@ -353,7 +402,8 @@ export class Engine extends EventEmitter {
   }
 
   peers(id) {
-    const t = this.get(id).torrent;
+    const session = this.get(id);
+    const t = session.failure ? null : session.torrent;
     return (t?.wires ?? []).map((w) => ({
       address: w.remoteAddress ? `${w.remoteAddress}:${w.remotePort}` : null, type: w.type,
       downloadSpeed: w.downloadSpeed(), uploadSpeed: w.uploadSpeed(), pendingRequests: w.requests.length,
@@ -403,6 +453,7 @@ export class Engine extends EventEmitter {
 
   async close() {
     clearInterval(this.timer);
+    this.sessions.forEach((s) => s.stopWaiting?.(new EngineError(503, 'closing', 'El motor se está cerrando')));
     await this.#save();
     this.sessions.forEach((s) => s.readers.forEach((r) => r.close()));
     await new Promise((resolve) => this.client.destroy(() => resolve()));
