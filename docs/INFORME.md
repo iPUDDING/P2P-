@@ -16,7 +16,7 @@ modifica ese código. Las 60 pruebas originales pasan.
 - Lanzadores de Windows para ver y compartir.
 
 ## Errores encontrados en la revisión y corregidos
-La primera entrega (la que está en `main` como v0.0.2) tiene estos errores:
+La primera entrega (subida como v0.0.2) tenía estos errores:
 
 - Un torrent dañado o malicioso podía cerrar el motor por falta de memoria; otros inválidos se aceptaban.
 - Al compartir, apretar Enter sin escribir nada publicaba la carpeta actual.
@@ -46,7 +46,7 @@ público y npm 12. Son servidores con muy buena conexión: en una casa será má
 |---|---|
 | 10 | 27 s (antes de corregir: 73 a 97 s; bajando solo del origen serían 40 s). Los receptores aportaron el 83%. |
 | 25 | Las 25 copias idénticas, en 154 a 198 s. El procesador se satura, así que el tiempo no sirve como medida. |
-| 50 | No probado. |
+| 50 | Las 50 copias idénticas en 226 s (solo desde el origen serían 200 s en teoría). El origen subió 50 de 800 MB. El procesador se satura, así que el tiempo no sirve como medida. |
 
 Para repartir mejor, el grueso del archivo se pide en tramos con un orden al azar propio de cada
 receptor. No se usa "la pieza más rara primero": en WebTorrent 3.0.21 resultó muy lento.
@@ -70,7 +70,7 @@ No se compara con P2P Share 3.0: son usos distintos.
 - Una conexión de casa, detrás de un router (NAT), y peers ajenos desde ahí.
 - Nuvio, Stremio y Vetro+.
 - El doble clic y el arrastrar archivos hechos por una persona.
-- macOS, 50 o más receptores, computadoras separadas, sesiones de muchas horas.
+- macOS, más de 50 receptores, computadoras separadas, sesiones de muchas horas.
 
 ## Límites conocidos
 - No hay instalador. En Windows de 64 bits existe un paquete (`P2P-Share-Windows`) que se extrae

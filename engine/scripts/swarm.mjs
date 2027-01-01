@@ -30,7 +30,10 @@ const engines = [];
 const plain = process.env.PLAIN; // comparación: WebTorrent sin el motor
 const marks = [];
 const all = [];
-const clock = setInterval(() => marks.push(`${((performance.now() - start) / 1000).toFixed(0)}s:${Math.round(all.reduce((n, t) => n + t.downloaded, 0) / 1048576)}MB/origen ${Math.round(seed.uploaded / 1048576)}`), 5000);
+const clock = setInterval(() => {
+  marks.push(`${((performance.now() - start) / 1000).toFixed(0)}s:${Math.round(all.reduce((n, t) => n + t.downloaded, 0) / 1048576)}MB/origen ${Math.round(seed.uploaded / 1048576)}`);
+  if (process.env.P2P_DEBUG) process.stderr.write(`${marks.at(-1)} listos ${times.length}\n`);
+}, 5000);
 await Promise.all(Array.from({ length: count }, async (_, i) => {
   if (plain) {
     const client = new WebTorrent(offline);
@@ -55,7 +58,6 @@ await Promise.all(Array.from({ length: count }, async (_, i) => {
 }));
 times.sort((a, b) => a - b);
 clearInterval(clock);
-if (process.env.P2P_DEBUG) console.log(marks.join(' | '));
 const delivered = count * MB;
 const fromOrigin = seed.uploaded / 1024 / 1024;
 console.log(`${count} receptores, ${MB} MB, origen a ${limit} MB/s: ${ok}/${count} copias idénticas; `
