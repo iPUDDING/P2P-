@@ -73,8 +73,8 @@ No se compara con P2P Share 3.0: son usos distintos.
 - macOS, 50 o más receptores, computadoras separadas, sesiones de muchas horas.
 
 ## Límites conocidos
-- No hay instalador. En Windows de 64 bits existe un paquete con Node incluido (`P2P-Share-Windows`):
-  se extrae y se usa, sin firma digital. En los demás casos hace falta Node.js 22 o más nuevo y conexión
+- No hay instalador. En Windows de 64 bits existe un paquete (`P2P-Share-Windows`) que se extrae
+  y se usa: la primera vez baja Node.js desde nodejs.org y comprueba su SHA-256. No tiene firma digital. En los demás casos hace falta Node.js 22 o más nuevo y conexión
   la primera vez.
 - El paquete se probó en Windows de GitHub sin Node disponible (compartir y pedir un tramo del video,
   con un tracker local). No se probó con internet real, con VLC ni con doble clic de una persona.

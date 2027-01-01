@@ -140,7 +140,7 @@ Para compartir y ver video entre muchas personas con enlaces magnet hay un motor
 [`engine/`](engine/README.md). No cambia nada de lo anterior.
 
 En Windows de 64 bits hay un paquete que no necesita instalar Node.js: se extrae el ZIP y se abre
-`Ver.bat` o `Compartir.bat`. GitHub lo arma y lo prueba en cada cambio (pestaña **Actions**, archivo
+`Ver.bat` o `Compartir.bat` (la primera vez baja Node.js desde nodejs.org). GitHub lo arma y lo prueba en cada cambio (pestaña **Actions**, archivo
 `P2P-Share-Windows`; hay que iniciar sesión para bajarlo y se conserva por tiempo limitado).
 
 ## Licencia

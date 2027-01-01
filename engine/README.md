@@ -6,9 +6,8 @@ descarga**. Usalo solo con contenido tuyo, autorizado o de libre distribución.
 ## Usarlo en Windows
 Necesita [Node.js](https://nodejs.org/es/download) 22 o más nuevo.
 
-En Windows de 64 bits se puede usar sin instalarlo: el paquete `P2P-Share-Windows` trae todo adentro.
-Para armarlo: `node scripts/portable.mjs <node.exe> <LICENSE de Node> <carpeta de salida>`, con el
-`node.exe` oficial para win-x64 y las dependencias descargadas del registro de npm.
+En Windows de 64 bits se puede usar sin instalarlo: el paquete `P2P-Share-Windows` baja solo el `node.exe` oficial la primera vez y lo comprueba.
+Para armarlo: `node scripts/portable.mjs <carpeta de salida>` (descarga las dependencias del registro de npm).
 
 - **Ver algo:** doble clic en `torrent-ver-windows.bat`, pegá el enlace magnet y apretá Enter. Cuando
   aparezca una dirección, abrila en [VLC](https://www.videolan.org) (Medio → Abrir ubicación de red).

@@ -48,21 +48,24 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - name: Bajar el node.exe oficial y comprobarlo
-        run: |
-          $v = 'v24.24.0'
-          New-Item -ItemType Directory ..\dist | Out-Null
-          Invoke-WebRequest "https://nodejs.org/dist/$v/win-x64/node.exe" -OutFile ..\dist\node.exe
-          Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$v/LICENSE" -OutFile ..\dist\LICENSE-node.txt
-          $sums = (Invoke-WebRequest "https://nodejs.org/dist/$v/SHASUMS256.txt").Content
-          $hash = (Get-FileHash ..\dist\node.exe).Hash.ToLower()
-          if ($sums -notmatch "$hash\s+win-x64/node.exe") { throw "node.exe no coincide con el oficial" }
-          Write-Host "node.exe oficial $v $hash"
-      - run: node scripts/portable.mjs ..\dist\node.exe ..\dist\LICENSE-node.txt ..\dist
+      - run: node scripts/portable.mjs ..\dist
       - run: node scripts/fingerprint.mjs ..\dist\P2P-Share-Windows --detalle
-      - name: Compartir y ver usando solo lo que trae la carpeta
+      - name: Una descarga que no coincide se rechaza
+        run: |
+          New-Item -ItemType Directory ..\mal | Out-Null
+          (Get-Content ..\dist\P2P-Share-Windows\programa\preparar.bat) -replace '[0-9a-f]{64}', ('0' * 64) | Set-Content ..\mal\preparar.bat
+          cmd /d /c ..\mal\preparar.bat
+          if ($LASTEXITCODE -eq 0) { throw "se acepto un archivo que no coincide" }
+          if (Get-ChildItem ..\mal -Exclude preparar.bat) { throw "quedaron restos de la descarga" }
+          exit 0
+      - name: Compartir y ver desde una carpeta copiada, sin Node instalado a la vista
         shell: bash
-        run: PORTABLE_DIR="$(cygpath -w ../dist/P2P-Share-Windows)" node --test --test-force-exit tests/launchers.test.js
+        run: |
+          copia="../Prueba de José (1)"
+          cp -r ../dist/P2P-Share-Windows "$copia"
+          PORTABLE_DIR="$(cygpath -w "$copia")" node --test --test-force-exit tests/launchers.test.js
+          got=$(sha256sum "$copia/programa/node.exe" | cut -d' ' -f1)
+          curl -fsS https://nodejs.org/dist/v24.24.0/SHASUMS256.txt | grep -E "^$got +win-x64/node.exe"
         timeout-minutes: 10
       - uses: actions/upload-artifact@v7
         with:
