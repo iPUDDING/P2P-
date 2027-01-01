@@ -2,9 +2,13 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { EngineError, contentType } from './engine.js';
+import { addonKey, addonResponse } from './addon.js';
 
 const MAX_BODY = 8 * 1024 * 1024;
-const equal = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const equal = (a, b) => {
+  const [x, y] = [Buffer.from(a), Buffer.from(b)];
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
 
 /** "bytes=a-b" → {start, end}; null = archivo entero; false = rango imposible (416). */
 export function parseRange(header, size) {
@@ -19,6 +23,7 @@ export function parseRange(header, size) {
 export function createBridge(engine, { token, origins = [], stallMs = 60000 }) {
   if (!token || token.length < 16) throw new Error('El token tiene que tener al menos 16 caracteres');
   const streamToken = (id, index) => crypto.createHmac('sha256', token).update(`${id}/${index}`).digest('hex').slice(0, 32);
+  const secret = addonKey(token);
   const server = http.createServer((req, res) => {
     handle(req, res).catch((error) => {
       if (res.headersSent) return res.destroy();
@@ -28,6 +33,9 @@ export function createBridge(engine, { token, origins = [], stallMs = 60000 }) {
     });
   });
   const base = () => `http://127.0.0.1:${server.address().port}`;
+  // Termina con el nombre del archivo: así los reproductores reconocen el formato.
+  const streamUrl = (id, index, name) => `${base()}/v1/stream/${id}/${index}/${encodeURIComponent(name)}?token=${streamToken(id, index)}`;
+  server.addonUrl = () => `${base()}/addon/${secret}/manifest.json`;
 
   function send(res, status, body) {
     const data = body === undefined ? '' : JSON.stringify(body);
@@ -54,22 +62,39 @@ export function createBridge(engine, { token, origins = [], stallMs = 60000 }) {
     // Contra DNS rebinding: una web ajena no puede usar otro nombre para llegar acá.
     const port = server.address().port;
     if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) throw new EngineError(403, 'bad_host', 'Host no permitido');
+    const url = new URL(req.url, base());
+    const parts = url.pathname.split('/').filter(Boolean);
+    const isStream = parts[0] === 'v1' && parts[1] === 'stream' && (parts.length === 4 || parts.length === 5);
+    const isAddon = parts[0] === 'addon';
     const origin = req.headers.origin;
+    // El video y el complemento los piden apps con cualquier origen (Stremio); los protege la
+    // clave que va en la dirección. El resto de la API, solo los orígenes que se hayan autorizado.
     if (origin) {
-      if (!origins.includes(origin)) throw new EngineError(403, 'bad_origin', 'Origen no permitido');
-      res.setHeader('Access-Control-Allow-Origin', origin);
+      const open = isStream || isAddon;
+      if (!open && !origins.includes(origin)) throw new EngineError(403, 'bad_origin', 'Origen no permitido');
+      res.setHeader('Access-Control-Allow-Origin', open ? '*' : origin);
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
       res.setHeader('Vary', 'Origin');
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, HEAD, POST, DELETE', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range' });
+        res.writeHead(204, {
+          'Access-Control-Allow-Methods': open ? 'GET, HEAD' : 'GET, HEAD, POST, DELETE',
+          'Access-Control-Allow-Headers': open ? 'Range' : 'Authorization, Content-Type, Range',
+          ...(open && { 'Access-Control-Allow-Private-Network': 'true' }),
+        });
         return res.end();
       }
     }
-    const url = new URL(req.url, base());
-    const parts = url.pathname.split('/').filter(Boolean);
+
+    if (isAddon) {
+      if (!['GET', 'HEAD'].includes(req.method)) throw new EngineError(405, 'method', 'Método no permitido');
+      if (!equal(parts[1] ?? '', secret)) throw new EngineError(401, 'unauthorized', 'Dirección no válida');
+      const answer = addonResponse(engine, secret, parts.slice(2), (id, file) => streamUrl(id, file.index, file.name));
+      if (!answer) throw new EngineError(404, 'not_found', 'No existe');
+      return send(res, 200, answer);
+    }
     if (parts[0] !== 'v1') throw new EngineError(404, 'not_found', 'No existe');
 
-    if (parts[1] === 'stream' && parts.length === 4) {
+    if (isStream) {
       if (!['GET', 'HEAD'].includes(req.method)) throw new EngineError(405, 'method', 'Método no permitido');
       const [, , id, n] = parts;
       if (!equal(url.searchParams.get('token') ?? '', streamToken(id, Number(n)))) throw new EngineError(401, 'unauthorized', 'Token no válido');
@@ -111,7 +136,8 @@ export function createBridge(engine, { token, origins = [], stallMs = 60000 }) {
         await engine.checkSpace(engine.get(id), n);
         engine.setMedia(id, n, b);
         engine.seek(id, n, { byte: 0 });
-        return send(res, 200, { url: `${base()}/v1/stream/${id}/${n}?token=${streamToken(id, n)}` });
+        const { name } = engine.file(engine.get(id), n);
+        return send(res, 200, { url: streamUrl(id, n, name) });
       }
       case 'POST sessions/:id/seek': {
         const b = await body(req);

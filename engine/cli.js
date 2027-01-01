@@ -8,7 +8,16 @@ import readline from 'node:readline/promises';
 import { Engine } from './src/engine.js';
 import { createBridge } from './src/bridge.js';
 
+// Además de DHT: ayudan a encontrarse antes y, los wss, a conectar dos PC que están detrás de routers.
+const PUBLIC_TRACKERS = [
+  'udp://tracker.opentrackr.org:1337/announce', 'udp://open.demonii.com:1337/announce',
+  'udp://open.stealth.si:80/announce', 'wss://tracker.openwebtorrent.com', 'wss://tracker.webtorrent.dev',
+  'wss://tracker.btorrent.xyz',
+];
 const env = process.env;
+// P2P_TRACKERS reemplaza la lista de arriba; "ninguno" la apaga.
+const configured = env.P2P_TRACKERS?.split(',').map((t) => t.trim()).filter(Boolean);
+const trackers = configured?.[0] === 'ninguno' ? [] : configured;
 const dir = path.resolve(env.P2P_DIR ?? path.join(os.homedir(), 'P2PShare-motor'));
 let [command = 'serve', target] = process.argv.slice(2);
 if (!['serve', 'play', 'seed'].includes(command)) {
@@ -48,10 +57,45 @@ const engine = new Engine({
   share: env.P2P_SHARE !== '0',
   uploadLimit: env.P2P_UPLOAD_KBPS ? Number(env.P2P_UPLOAD_KBPS) * 1024 : -1,
   maxConns: Number(env.P2P_MAX_CONNS) || 55,
-  trackers: (env.P2P_TRACKERS ?? '').split(',').filter(Boolean),
+  trackers: trackers ?? [],
+  fallbackTrackers: trackers ?? PUBLIC_TRACKERS,
+  client: env.P2P_STUN ? { tracker: { rtcConfig: { iceServers: env.P2P_STUN.split(',').map((urls) => ({ urls })) } } } : {},
   persist: command === 'serve', // ver un video no toca la lista guardada del motor
 });
 engine.on('warning', (error) => env.P2P_DEBUG && console.error('aviso:', error.message));
+// Lo que se escribe en la ventana de la biblioteca.
+async function library(line) {
+  let text = line.trim().replace(/^["']|["']$/g, '');
+  if (!text) return;
+  const list = engine.list();
+  if (text.toLowerCase() === 'lista') {
+    console.log(list.length ? list.map((s, i) => `${i + 1}. ${s.name}`).join('\n') : 'No hay ningún video todavía.');
+    return;
+  }
+  const remove = /^quitar\s+(\d+)$/i.exec(text);
+  if (remove) {
+    const item = list[Number(remove[1]) - 1];
+    if (!item) return console.log('No hay ninguno con ese número. Escribí "lista" para verlos.');
+    await engine.remove(item.id); // lo ya bajado queda en el disco
+    return console.log(`Quitado: ${item.name}`);
+  }
+  let source = text;
+  if (!/^(magnet:|[0-9a-f]{40}$)/i.test(text)) {
+    if (process.platform !== 'win32') text = text.replace(/\\(.)/g, '$1');
+    const info = fs.statSync(text, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.size > 6 * 1024 * 1024) return console.log('Eso no es un magnet ni un archivo .torrent.');
+    source = fs.readFileSync(text);
+  }
+  const { id } = await engine.add(source);
+  console.log('Buscando el contenido… (puede tardar unos minutos)');
+  try {
+    await engine.ready(id, 10 * 60 * 1000);
+  } catch (error) {
+    if (error.code === 'not_found') return; // se quitó mientras se buscaba
+    throw error;
+  }
+  console.log(`Sumado: ${engine.status(id).name}. Recargá el catálogo en tu app.`);
+}
 const stop = async () => {
   setTimeout(() => process.exit(0), 3000).unref();
   await engine.close();
@@ -62,7 +106,7 @@ process.on('SIGTERM', stop);
 
 if (command === 'seed') {
   // Se comparte el original donde está: no se copia ni se expone por la API.
-  const torrent = engine.client.seed(path.resolve(target), { announce: engine.trackers }, (t) => {
+  const torrent = engine.client.seed(path.resolve(target), { announce: trackers ?? PUBLIC_TRACKERS }, (t) => {
     const out = path.join(dir, `${t.name.replace(/[^\p{L}\p{N} ._-]/gu, '_')}.torrent`);
     fs.writeFileSync(out, t.torrentFile);
     console.log(`\nCompartiendo "${t.name}". Dejá esta ventana abierta.\n\nMagnet:\n${t.magnetURI}\n\nArchivo .torrent: ${out}\n`);
@@ -88,7 +132,11 @@ if (command === 'seed') {
   server.listen(port, '127.0.0.1', async () => {
     const api = `http://127.0.0.1:${server.address().port}/v1`;
     if (command === 'serve') {
-      console.log(`\nMotor P2P listo.\nAPI:   ${api}\nToken: el que está en ${tokenFile}\n\nPara salir: Ctrl+C`);
+      console.log(`\nMotor P2P listo.\n\nComplemento para Stremio o Nuvio (pegá esta dirección donde piden la del complemento):\n\n${server.addonUrl()}\n`);
+      console.log('Para sumar un video: pegá su enlace magnet (o arrastrá un .torrent) y apretá Enter.');
+      console.log('Escribí "lista" para ver lo que hay o "quitar 2" para sacar uno. Para salir: Ctrl+C\n');
+      console.log(`API para otras aplicaciones: ${api} (token en ${tokenFile})\n`);
+      readline.createInterface({ input: process.stdin }).on('line', (line) => library(line).catch((error) => console.error(error.message)));
       return;
     }
     const call = async (route, body) => {

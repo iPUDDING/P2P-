@@ -70,7 +70,7 @@ exit /b 1
 :no_escribe
 echo No se puede escribir en esta carpeta. Extraela en Documentos y abrilo de nuevo.
 exit /b 1`.replaceAll('VERSION', NODE).replace('HASH', NODE_SHA256).split('\n'));
-for (const [name, title, command] of [['Ver.bat', 'ver un video', 'play'], ['Compartir.bat', 'compartir', 'seed']]) {
+for (const [name, title, command] of [['Ver.bat', 'ver un video', 'play'], ['Compartir.bat', 'compartir', 'seed'], ['Biblioteca.bat', 'biblioteca', 'serve']]) {
   write(name, [
     '@echo off',
     `title P2P Share - ${title}`,
@@ -97,6 +97,11 @@ write('LEEME.txt', [
   '  1. Doble clic en Ver.bat.',
   '  2. Pegá el enlace magnet y apretá Enter.',
   '  3. Abrí en VLC la dirección que aparece (Medio > Abrir ubicación de red).',
+  '',
+  'VER TUS VIDEOS DENTRO DE STREMIO O NUVIO (en esta misma PC)',
+  '  1. Doble clic en Biblioteca.bat.',
+  '  2. Copiá la dirección que aparece y pegala en la app, donde pide la URL del complemento.',
+  '  3. Pegá en la ventana los magnets que quieras sumar. Dejala abierta mientras miran.',
   '',
   'COMPARTIR UN VIDEO TUYO',
   '  1. Doble clic en Compartir.bat.',

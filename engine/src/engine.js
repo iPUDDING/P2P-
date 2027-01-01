@@ -1,4 +1,5 @@
 // Sesiones torrent sobre WebTorrent: metadatos, archivos, prioridades, persistencia y límites.
+import { safeWebUrl } from './net-guard.js'; // primero: webtorrent toma fetch al cargarse
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -77,13 +78,33 @@ function guardMetadata(torrent) {
 }
 const INFOHASH = /^[0-9a-f]{40}$/;
 
+// Saca del magnet las direcciones xs= que no sean públicas (ver net-guard.js).
+function cleanMagnet(magnet) {
+  const [head, ...query] = magnet.split('?');
+  const keep = (part) => {
+    if (!/^xs=/i.test(part)) return true;
+    try {
+      return safeWebUrl(decodeURIComponent(part.slice(3)));
+    } catch {
+      return false;
+    }
+  };
+  return `${head}?${query.join('?').split('&').filter(keep).join('&')}`;
+}
+
+// Semillas web (ws= del magnet o las del .torrent): solo las públicas.
+function guardWebSeeds(torrent, rejected) {
+  const add = torrent.addWebSeed.bind(torrent);
+  torrent.addWebSeed = (seed) => (typeof seed === 'string' && !safeWebUrl(seed) ? rejected(seed) : add(seed));
+}
+
 export class Engine extends EventEmitter {
   /**
    * @param {object} o dir (obligatorio), share (subir a otros), uploadLimit (bytes/s, -1 sin límite),
-   * maxConns, trackers (se agregan a cada torrent), persist (guardar la lista de sesiones),
-   * client (opciones extra de WebTorrent)
+   * maxConns, trackers (se agregan a cada torrent), fallbackTrackers (para magnets que no traen
+   * ninguno), persist (guardar la lista de sesiones), client (opciones extra de WebTorrent)
    */
-  constructor({ dir, share = true, uploadLimit = -1, maxConns = 55, trackers = [], persist = true, client = {} }) {
+  constructor({ dir, share = true, uploadLimit = -1, maxConns = 55, trackers = [], fallbackTrackers = [], persist = true, client = {} }) {
     super();
     this.dir = path.resolve(dir);
     this.stateDir = path.join(this.dir, '.estado');
@@ -91,6 +112,7 @@ export class Engine extends EventEmitter {
     this.share = share;
     this.persist = persist;
     this.trackers = trackers;
+    this.fallbackTrackers = fallbackTrackers;
     // uploadLimit frena TODO lo saliente (también los pedidos): 0 trabaría la descarga.
     this.client = new WebTorrent({ maxConns, uploadLimit: uploadLimit > 0 ? uploadLimit : -1, ...client });
     this.client.on('error', (error) => this.emit('warning', error));
@@ -124,6 +146,7 @@ export class Engine extends EventEmitter {
       source = source.trim();
       if (INFOHASH.test(source.toLowerCase())) source = `magnet:?xt=urn:btih:${source.toLowerCase()}`;
       if (!/^magnet:\?/i.test(source) || source.length > 8192) throw bad('Se espera un enlace magnet o un infohash');
+      source = cleanMagnet(source);
     } else if (!Buffer.isBuffer(source)) throw bad('Fuente no válida');
     let parsed;
     try {
@@ -135,6 +158,8 @@ export class Engine extends EventEmitter {
     if (!id || !INFOHASH.test(id)) throw bad('No tiene un infohash de BitTorrent v1');
     if (parsed.info) checkMetadata(parsed);
     if (this.sessions.has(id)) return this.sessions.get(id);
+    // Un magnet sin trackers depende solo de DHT: tarda más y no conecta entre dos routers.
+    if (typeof source === 'string' && !parsed.announce?.length) trackers = [...trackers, ...this.fallbackTrackers];
     const session = {
       id, source: Buffer.isBuffer(source) ? null : source, trackers, paused, name: parsed.name ?? id,
       selected: new Set(selected), torrent: null, applied: [], readers: new Set(), position: new Map(), hint: null,
@@ -167,6 +192,7 @@ export class Engine extends EventEmitter {
     session.waiting = promise;
     session.stopWaiting = reject;
     guardMetadata(torrent);
+    guardWebSeeds(torrent, (url) => this.emit('warning', new Error(`Semilla web no permitida: ${url}`)));
     if (!this.share) {
       torrent.on('wire', (wire) => {
         wire.choke();
